@@ -18,7 +18,7 @@ open -a ScreenCaptureModoki
 
 ## 初回設定
 
-1. メニューバーのカメラから「Capture Region…」を選びます。システム設定の「プライバシーとセキュリティ」→「画面収録」（OS によっては「画面とシステムオーディオ録音」）で ScreenCaptureModoki をオンにします。
+1. メニューバーのモノクロカメラ（撮影枠）アイコンから「Capture Region…」を選びます。システム設定の「プライバシーとセキュリティ」→「画面収録」（OS によっては「画面とシステムオーディオ録音」）で ScreenCaptureModoki をオンにします。
 2. 再起動を求められた場合はアプリを終了して開き直します。カメラメニューの「Screen Recording」で許可状態を確認できます。
 3. 自動スクロールを使う場合のみ「アクセシビリティ」を許可してください。矩形撮影のみの場合は不要です。「Capture Scrolling Window…」または「Accessibility (Not Granted)…」を選ぶと案内が表示されます。案内の「Open System Settings」からシステム設定を開き、ScreenCaptureModoki をオンにしてください。一覧にない場合は案内の「Show in Finder」で使用中のアプリを確認できます。許可を検出すると案内は自動で閉じます。
 
@@ -56,7 +56,7 @@ Xcode または Command Line Tools の Swift を使用します。外部パッ�
 
 ```sh
 ./build.sh
-swiftc -module-cache-path .cache Stitch.swift Editor.swift AccessibilityPermissionWindow.swift Tests.swift -o .cache/tests
+swiftc -module-cache-path .cache Stitch.swift Editor.swift AccessibilityPermissionWindow.swift StatusIcon.swift Tests.swift -o .cache/tests
 .cache/tests --window-test # UI は表示せず、ライト・ダークのレイアウトを検証
 ```
 

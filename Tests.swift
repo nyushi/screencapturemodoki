@@ -73,6 +73,15 @@ import Cocoa
     print("OK: popup placement")
     if CommandLine.arguments.contains("--window-test") {
       _ = NSApplication.shared
+      let icon = StatusIcon.image()!
+      precondition(NSImage(systemSymbolName: StatusIcon.symbol, accessibilityDescription: nil) != nil)
+      precondition(icon.isTemplate && icon.size.width > 0 && icon.size.width <= 24)
+      let statusButton = NSButton()
+      StatusIcon.configure(statusButton)
+      precondition(statusButton.image?.isTemplate == true && statusButton.imagePosition == .imageOnly)
+      precondition(statusButton.toolTip == StatusIcon.accessibilityLabel)
+      precondition(statusButton.accessibilityLabel() == StatusIcon.accessibilityLabel)
+      print("OK: native monochrome menu-bar icon and accessibility label")
       let preview = Preview(frame(0), scale: 1, note: "Screenshot", present: false)
       var closed = false
       preview.closed = { closed = true }

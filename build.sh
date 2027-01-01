@@ -20,13 +20,13 @@ cat > "$app/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>ScreenCaptureModoki</string>
 <key>CFBundleExecutable</key><string>ScreenCaptureModoki</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>5</string>
-<key>CFBundleShortVersionString</key><string>0.2.3</string>
+<key>CFBundleVersion</key><string>6</string>
+<key>CFBundleShortVersionString</key><string>0.2.4</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
 </dict></plist>
 PLIST
-swiftc -target "$(uname -m)-apple-macosx14.0" -O -module-cache-path .cache Stitch.swift Editor.swift AccessibilityPermissionWindow.swift main.swift -o "$app/MacOS/ScreenCaptureModoki"
+swiftc -target "$(uname -m)-apple-macosx14.0" -O -module-cache-path .cache Stitch.swift Editor.swift AccessibilityPermissionWindow.swift StatusIcon.swift main.swift -o "$app/MacOS/ScreenCaptureModoki"
 codesign --force --sign "$identity" "$bundle"
 codesign --verify --strict "$bundle"
 ditto "$bundle" ScreenCaptureModoki.app

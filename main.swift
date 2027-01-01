@@ -38,7 +38,7 @@ final class Picker: NSView {
 }
 
 @MainActor final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
-  let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+  let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
   var previews = [UUID: Preview]()
   var panels = [NSPanel]()
   var busy = false, stopped = false
@@ -62,8 +62,7 @@ final class Picker: NSView {
   var shortcut: EventHotKeyRef?
   var escape: EventHotKeyRef?
   func applicationDidFinishLaunching(_ notification: Notification) {
-    item.button?.image = NSImage(
-      systemSymbolName: "camera.viewfinder", accessibilityDescription: "ScreenCaptureModoki")
+    StatusIcon.configure(item.button)
     let menu = NSMenu()
     let region = menu.addItem(withTitle: "Capture Region…", action: #selector(snap), keyEquivalent: "a")
     region.keyEquivalentModifierMask = [.control, .option, .command]
