@@ -1,5 +1,39 @@
 import Cocoa
 
+/// A native, non-interactive hint: clicks pass through to the window picker.
+final class PickerHint: NSVisualEffectView {
+  init() {
+    super.init(frame: .zero)
+    material = .popover
+    blendingMode = .withinWindow
+    state = .active
+    wantsLayer = true
+    layer?.cornerRadius = 10
+    layer?.masksToBounds = true
+    let title = NSTextField(labelWithString: "Choose a scrollable window")
+    title.font = .systemFont(ofSize: 13, weight: .semibold)
+    let cancel = NSTextField(labelWithString: "Esc to cancel")
+    cancel.font = .systemFont(ofSize: 12)
+    cancel.textColor = .secondaryLabelColor
+    let stack = NSStackView(views: [title, cancel])
+    stack.orientation = .horizontal
+    stack.alignment = .centerY
+    stack.spacing = 16
+    stack.edgeInsets = NSEdgeInsets(top: 10, left: 14, bottom: 10, right: 14)
+    addSubview(stack)
+    stack.translatesAutoresizingMaskIntoConstraints = false
+    NSLayoutConstraint.activate([
+      stack.topAnchor.constraint(equalTo: topAnchor),
+      stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+      stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+      stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+    ])
+  }
+  required init?(coder: NSCoder) { fatalError() }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+
 func button(_ title: String, _ icon: String, _ target: AnyObject, _ action: Selector) -> NSButton {
   let b = NSButton(title: title, target: target, action: action)
   b.image = NSImage(systemSymbolName: icon, accessibilityDescription: title)
@@ -43,7 +77,7 @@ final class Canvas: NSView {
   var marks = [Mark]()
   var draft: Mark?
   let tools = NSSegmentedControl(
-    labels: ["直線", "矢印", "文字"], trackingMode: .selectOne, target: nil, action: nil)
+    labels: ["Line", "Arrow", "Text"], trackingMode: .selectOne, target: nil, action: nil)
   let ink = NSColorWell()
   init(_ image: CGImage, scale: CGFloat) {
     source = image
@@ -51,6 +85,12 @@ final class Canvas: NSView {
     picture = NSImage(cgImage: image, size: size)
     super.init(frame: CGRect(origin: .zero, size: size))
     tools.selectedSegment = 1
+    tools.setAccessibilityLabel("Annotation tool")
+    tools.setToolTip("Draw a line", forSegment: 0)
+    tools.setToolTip("Draw an arrow", forSegment: 1)
+    tools.setToolTip("Add text", forSegment: 2)
+    ink.toolTip = "Annotation color"
+    ink.setAccessibilityLabel("Annotation color")
     ink.color = .systemRed
     ink.widthAnchor.constraint(equalToConstant: 44).isActive = true
   }
@@ -65,11 +105,11 @@ final class Canvas: NSView {
     var m = Mark(tool: tools.selectedSegment, from: pt, color: ink.color, to: pt)
     if m.tool == 2 {
       let alert = NSAlert()
-      alert.messageText = "文字を追加"
+      alert.messageText = "Add Text"
       let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 26))
       alert.accessoryView = field
-      alert.addButton(withTitle: "追加")
-      alert.addButton(withTitle: "キャンセル")
+      alert.addButton(withTitle: "Add")
+      alert.addButton(withTitle: "Cancel")
       alert.window.initialFirstResponder = field
       if alert.runModal() == .alertFirstButtonReturn && !field.stringValue.isEmpty {
         m.text = field.stringValue
@@ -136,7 +176,9 @@ final class Preview: NSWindowController, NSWindowDelegate {
   let canvas: Canvas
   var editing = false
   var closed: (() -> Void)?
-  init(_ image: CGImage, scale: CGFloat, note: String) {
+  private let present: Bool
+  init(_ image: CGImage, scale: CGFloat, note: String, present: Bool = true) {
+    self.present = present
     canvas = Canvas(image, scale: scale)
     let w = PreviewPanel(
       contentRect: NSRect(x: 0, y: 0, width: 330, height: 234), styleMask: [.titled, .closable],
@@ -150,41 +192,76 @@ final class Preview: NSWindowController, NSWindowDelegate {
     thumb.imageScaling = .scaleProportionallyUpOrDown
     thumb.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
     thumb.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-    let copy = button("コピー", "doc.on.doc", self, #selector(copyImage))
+    let copy = button("Copy", "doc.on.doc", self, #selector(copyImage))
     copy.keyEquivalent = "\r"
-    layout(thumb, [button("編集", "pencil.tip", self, #selector(editImage)), copy])
+    copy.toolTip = "Copy to Clipboard (Return)"
+    let edit = button("Edit", "pencil.tip", self, #selector(editImage))
+    edit.toolTip = "Annotate Screenshot"
+    let dimensions = NSTextField(labelWithString: "\(image.width) × \(image.height)")
+    dimensions.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+    dimensions.textColor = .secondaryLabelColor
+    dimensions.toolTip = "Image size in pixels"
+    dimensions.setAccessibilityLabel("Image size in pixels: \(image.width) by \(image.height)")
+    layout(thumb, leading: [dimensions], trailing: [edit, copy])
     let cursor = NSEvent.mouseLocation
     let screen = NSScreen.screens.first(where: { $0.frame.contains(cursor) }) ?? NSScreen.main!
     w.setFrameOrigin(
       previewOrigin(cursor: cursor, size: w.frame.size, visibleFrame: screen.visibleFrame))
-    w.orderFrontRegardless()
+    if present { w.orderFrontRegardless() }
   }
   required init?(coder: NSCoder) { fatalError() }
   func windowWillClose(_ notification: Notification) { closed?() }
-  func layout(_ view: NSView, _ controls: [NSView]) {
+  func layout(_ view: NSView, leading: [NSView], trailing: [NSView], toolbarAtTop: Bool = false) {
     let root = NSView()
     window!.contentView = root
-    let bar = NSStackView(views: controls)
+    let spacer = NSView()
+    spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+    spacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    spacer.widthAnchor.constraint(greaterThanOrEqualToConstant: 0).isActive = true
+    let bar = NSStackView(views: leading + [spacer] + trailing)
+    bar.orientation = .horizontal
+    bar.alignment = .centerY
+    bar.spacing = 8
     for v in [view, bar] {
       root.addSubview(v)
       v.translatesAutoresizingMaskIntoConstraints = false
     }
     NSLayoutConstraint.activate([
-      bar.centerXAnchor.constraint(equalTo: root.centerXAnchor),
-      bar.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -12),
-      view.topAnchor.constraint(equalTo: root.topAnchor, constant: 10),
-      view.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
-      view.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
-      view.bottomAnchor.constraint(equalTo: bar.topAnchor, constant: -10),
+      bar.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
+      bar.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
     ])
+    if toolbarAtTop {
+      let separator = NSBox()
+      separator.boxType = .separator
+      root.addSubview(separator)
+      separator.translatesAutoresizingMaskIntoConstraints = false
+      NSLayoutConstraint.activate([
+        bar.topAnchor.constraint(equalTo: root.topAnchor, constant: 9),
+        separator.topAnchor.constraint(equalTo: bar.bottomAnchor, constant: 9),
+        separator.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+        separator.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+        view.topAnchor.constraint(equalTo: separator.bottomAnchor),
+        view.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+        view.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+        view.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+      ])
+    } else {
+      NSLayoutConstraint.activate([
+        bar.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -10),
+        view.topAnchor.constraint(equalTo: root.topAnchor, constant: 10),
+        view.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
+        view.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
+        view.bottomAnchor.constraint(equalTo: bar.topAnchor, constant: -10),
+      ])
+    }
   }
   @objc func editImage() {
     guard let w = window else { return }
     editing = true
     w.styleMask.insert(.resizable)
     w.level = .normal
-    w.title = "スクリーンショットを編集"
-    w.contentMinSize = NSSize(width: 570, height: 240)
+    w.title = "Edit Screenshot"
+    w.contentMinSize = NSSize(width: 460, height: 240)
     let area = w.screen?.visibleFrame ?? NSScreen.main!.visibleFrame
     w.setContentSize(
       NSSize(
@@ -192,22 +269,28 @@ final class Preview: NSWindowController, NSWindowDelegate {
         height: min(area.height * 0.85, max(340, canvas.frame.height + 92))))
     w.center()
     let scroll = NSScrollView()
+    scroll.borderType = .noBorder
+    scroll.backgroundColor = .underPageBackgroundColor
     scroll.hasVerticalScroller = true
     scroll.hasHorizontalScroller = true
     scroll.documentView = canvas
     scroll.allowsMagnification = true
     scroll.minMagnification = 0.05
     scroll.maxMagnification = 8
-    let undo = button("元に戻す", "arrow.uturn.backward", canvas, #selector(Canvas.undoMark))
+    let undo = button("Undo", "arrow.uturn.backward", canvas, #selector(Canvas.undoMark))
     undo.keyEquivalent = "z"
-    let copy = button("編集結果をコピー", "doc.on.doc", self, #selector(copyImage))
+    undo.toolTip = "Undo Annotation (⌘Z)"
+    let copy = button("Copy", "doc.on.doc", self, #selector(copyImage))
     copy.keyEquivalent = "c"
-    layout(scroll, [canvas.tools, canvas.ink, undo, copy])
+    copy.toolTip = "Copy Annotated Screenshot (⌘C)"
+    layout(scroll, leading: [canvas.tools, canvas.ink], trailing: [undo, copy], toolbarAtTop: true)
     w.contentView?.layoutSubtreeIfNeeded()
     scroll.magnification = min(1, scroll.contentSize.width / canvas.frame.width)
     canvas.scroll(NSPoint(x: 0, y: max(0, canvas.frame.height - scroll.documentVisibleRect.height)))
-    NSApp.activate()
-    w.makeKeyAndOrderFront(nil)
+    if present {
+      NSApp.activate()
+      w.makeKeyAndOrderFront(nil)
+    }
   }
   @objc func copyImage() {
     guard let image = canvas.rendered(),

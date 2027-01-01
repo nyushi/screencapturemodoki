@@ -17,7 +17,7 @@ final class AccessibilityPermissionWindow: NSObject, NSWindowDelegate {
     private var timer: Timer?
     private var ready = false
     private var closeToken: UUID?
-    private let width: CGFloat = 360
+    private let width: CGFloat = 320
 
     init(appName: String, purpose: String,
          isGranted: @escaping () -> Bool = { AXIsProcessTrusted() },
@@ -48,10 +48,10 @@ final class AccessibilityPermissionWindow: NSObject, NSWindowDelegate {
         if !granted {
             ready = false
             closeToken = nil
-            setStatus("許可待ち")
+            setStatus("Access Required")
         } else {
             if !ready { ready = onGranted() }
-            setStatus(ready ? "許可済み" : "許可済み · 機能の開始を確認中")
+            setStatus(ready ? "Access Granted" : "Access Granted · Starting…")
         }
         if ready {
             stopMonitoring()
@@ -111,14 +111,14 @@ final class AccessibilityPermissionWindow: NSObject, NSWindowDelegate {
 
     @objc private func open() {
         if !openSettings() {
-            setDetail("システム設定を開き、上の手順でアクセシビリティを選んでください。")
+            setDetail("Open System Settings manually to grant access.")
         }
         startMonitoring()
     }
 
     @objc private func reveal() {
         revealInFinder()
-        setDetail("Finder で選択されたアプリを設定の一覧に追加し、オンにしてください。")
+        setDetail("Add the selected app to Accessibility and turn it on.")
         startMonitoring()
     }
 
@@ -165,7 +165,7 @@ final class AccessibilityPermissionWindow: NSObject, NSWindowDelegate {
     }
 
     private func makeWindow() -> NSWindow {
-        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 420, height: 390),
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 368, height: 280),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.title = appName
         window.isReleasedWhenClosed = false
@@ -173,41 +173,47 @@ final class AccessibilityPermissionWindow: NSObject, NSWindowDelegate {
 
         let icon = NSImageView(image: NSApp.applicationIconImage)
         icon.imageScaling = .scaleProportionallyUpOrDown
-        icon.widthAnchor.constraint(equalToConstant: 56).isActive = true
-        icon.heightAnchor.constraint(equalToConstant: 56).isActive = true
+        icon.widthAnchor.constraint(equalToConstant: 48).isActive = true
+        icon.heightAnchor.constraint(equalToConstant: 48).isActive = true
         icon.setAccessibilityElement(false)
 
-        let title = wrappingLabel("アクセシビリティの許可", font: .boldSystemFont(ofSize: 20), color: .labelColor)
-        title.setAccessibilityLabel("アクセシビリティの許可")
+        let title = wrappingLabel("Accessibility", font: .systemFont(ofSize: 19, weight: .semibold), color: .labelColor)
+        title.setAccessibilityLabel("Accessibility")
         let intro = wrappingLabel(purpose, font: .systemFont(ofSize: 13), color: .secondaryLabelColor)
         let instructions = wrappingLabel(
-            "システム設定 > プライバシーとセキュリティ > アクセシビリティで\n\(appName) をオンにしてください。",
-            font: .systemFont(ofSize: 13), color: .labelColor, alignment: .left)
-        let status = wrappingLabel("許可待ち", font: .systemFont(ofSize: 13, weight: .semibold), color: .labelColor)
+            "In System Settings > Privacy & Security > Accessibility, enable \(appName).",
+            font: .systemFont(ofSize: 13), color: .labelColor)
+        let status = wrappingLabel("Access Required", font: .systemFont(ofSize: 12, weight: .medium), color: .secondaryLabelColor)
         statusLabel = status
-        let open = NSButton(title: "アクセシビリティ設定を開く", target: self, action: #selector(open))
+        let open = NSButton(title: "Open System Settings", target: self, action: #selector(open))
         open.bezelStyle = .rounded
-        open.controlSize = .large
         open.keyEquivalent = "\r"
-        open.widthAnchor.constraint(equalToConstant: width).isActive = true
-        let reveal = NSButton(title: "一覧にない場合は Finder で表示", target: self, action: #selector(reveal))
+        let reveal = NSButton(title: "Show in Finder", target: self, action: #selector(reveal))
         reveal.isBordered = false
         reveal.contentTintColor = .linkColor
-        reveal.toolTip = "設定の一覧に追加するため、Finder でアプリを選択します。"
-        let detail = wrappingLabel("許可を検出すると、自動で案内を閉じます。",
+        reveal.toolTip = "If the app is not listed in Accessibility, add it from Finder."
+        let detail = wrappingLabel("If the app is missing from the list:",
                                    font: .systemFont(ofSize: 12), color: .secondaryLabelColor)
         detailLabel = detail
-        let later = NSButton(title: "あとで", target: self, action: #selector(later))
+        let later = NSButton(title: "Not Now", target: self, action: #selector(later))
         later.bezelStyle = .rounded
         later.keyEquivalent = "\u{1b}"
 
-        let stack = NSStackView(views: [icon, title, intro, instructions, status, open, reveal, detail, later])
+        let buttons = NSStackView(views: [later, open])
+        buttons.orientation = .horizontal
+        buttons.distribution = .fillProportionally
+        buttons.spacing = 8
+        buttons.widthAnchor.constraint(equalToConstant: width).isActive = true
+
+        let stack = NSStackView(views: [icon, title, intro, instructions, status, buttons, detail, reveal])
         stack.orientation = .vertical
         stack.alignment = .centerX
-        stack.spacing = 10
-        stack.setCustomSpacing(16, after: intro)
-        stack.setCustomSpacing(16, after: instructions)
-        stack.edgeInsets = .init(top: 24, left: 28, bottom: 22, right: 28)
+        stack.spacing = 6
+        stack.setCustomSpacing(10, after: intro)
+        stack.setCustomSpacing(12, after: instructions)
+        stack.setCustomSpacing(14, after: buttons)
+        stack.setCustomSpacing(3, after: detail)
+        stack.edgeInsets = .init(top: 22, left: 24, bottom: 18, right: 24)
         window.contentView = stack
         self.stack = stack
         self.window = window

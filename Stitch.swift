@@ -85,11 +85,11 @@ struct Strip {
   var height = 0
   var failure = ""
   mutating func append(_ image: CGImage, expected: Int) -> Bool {
-    failure = "画像の読み込み失敗"
+    failure = "Image Read Failed"
     guard let rows = Rows(image) else { return false }
     if let old = previous, let tail = pieces.last {
       guard tail.width == image.width, old.height == rows.height else {
-        failure = "ウィンドウサイズ変更"
+        failure = "Window Resized"
         return false
       }
       guard let m = old.motion(to: rows, expected: expected) else {
@@ -97,14 +97,14 @@ struct Strip {
         for i in Swift.stride(from: 0, to: rows.pixels.count, by: 4) {
           if abs(Int(rows.pixels[i]) - Int(old.pixels[i])) > 6 { changes += 1 }
         }
-        failure = changes < rows.height / 2 ? "移動なし" : "重なりを検出できず"
+        failure = changes < rows.height / 2 ? "No Movement" : "No Overlap"
         return false
       }
       guard (height + m.shift) * image.width < 65_000_000 else {
-        failure = "画像サイズ上限"
+        failure = "Image Size Limit"
         return false
       }
-      failure = "結合失敗"
+      failure = "Stitching Failed"
       guard tail.height > m.bottom,
         let keep = tail.cropping(
           to: CGRect(x: 0, y: 0, width: tail.width, height: tail.height - m.bottom)),

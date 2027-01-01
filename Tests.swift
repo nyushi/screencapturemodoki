@@ -73,11 +73,53 @@ import Cocoa
     print("OK: popup placement")
     if CommandLine.arguments.contains("--window-test") {
       _ = NSApplication.shared
-      let preview = Preview(frame(0), scale: 1, note: "テスト")
+      let preview = Preview(frame(0), scale: 1, note: "Screenshot", present: false)
       var closed = false
       preview.closed = { closed = true }
-      preview.editImage()
       let panel = preview.window!
+      func assertToolbarFits(_ expectedTitles: [String]) {
+        let root = panel.contentView!
+        root.layoutSubtreeIfNeeded()
+        let bar = root.subviews.compactMap { $0 as? NSStackView }.first!
+        bar.layoutSubtreeIfNeeded()
+        let buttons = bar.arrangedSubviews.compactMap { $0 as? NSButton }
+        precondition(buttons.map(\.title) == expectedTitles)
+        for control in bar.arrangedSubviews where control is NSControl {
+          let frame = bar.convert(control.alignmentRect(forFrame: control.frame), from: control.superview)
+          precondition(bar.bounds.insetBy(dx: -1, dy: -1).contains(frame), "\(type(of: control)) \(frame) outside toolbar \(bar.bounds)")
+          precondition(control.frame.width + 1 >= control.fittingSize.width, "\(type(of: control)) \(control.frame.width) < \(control.fittingSize.width)")
+        }
+        precondition(!root.hasAmbiguousLayout)
+      }
+      for appearanceName in [NSAppearance.Name.aqua, .darkAqua] {
+        panel.appearance = NSAppearance(named: appearanceName)
+        assertToolbarFits(["Edit", "Copy"])
+      }
+      preview.editImage()
+      panel.setContentSize(panel.contentMinSize)
+      for appearanceName in [NSAppearance.Name.aqua, .darkAqua] {
+        panel.appearance = NSAppearance(named: appearanceName)
+        assertToolbarFits(["Undo", "Copy"])
+      }
+      print("OK: native preview and editor controls fit in light/dark at minimum size")
+      let overlay = NSView(frame: NSRect(x: 0, y: 0, width: 1024, height: 600))
+      let hint = PickerHint()
+      overlay.addSubview(hint)
+      hint.translatesAutoresizingMaskIntoConstraints = false
+      NSLayoutConstraint.activate([
+        hint.centerXAnchor.constraint(equalTo: overlay.centerXAnchor),
+        hint.topAnchor.constraint(equalTo: overlay.topAnchor, constant: 56),
+      ])
+      for appearanceName in [NSAppearance.Name.aqua, .darkAqua] {
+        overlay.appearance = NSAppearance(named: appearanceName)
+        overlay.layoutSubtreeIfNeeded()
+        let stack = hint.subviews.compactMap { $0 as? NSStackView }.first!
+        precondition(hint.frame.width > 100 && hint.frame.height > 20)
+        precondition(overlay.bounds.contains(hint.frame))
+        precondition(hint.hitTest(CGPoint(x: hint.frame.midX, y: hint.frame.midY)) == nil)
+        precondition(!stack.hasAmbiguousLayout && !hint.hasAmbiguousLayout)
+      }
+      print("OK: native picker hint fits and passes through clicks")
       let key = NSEvent.keyEvent(
         with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
         windowNumber: panel.windowNumber, context: nil, characters: "w",
@@ -101,7 +143,7 @@ import Cocoa
       precondition(strip.append(frame(offset), expected: 170))
     }
     precondition(!strip.append(frame(377), expected: 170))
-    precondition(strip.failure == "移動なし")
+    precondition(strip.failure == "No Movement")
     let result = strip.result()!
     precondition(result.height == 857)
     precondition(Rows(result)!.pixels == Rows(frame(0, 857))!.pixels)

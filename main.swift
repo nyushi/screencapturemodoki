@@ -45,7 +45,7 @@ final class Picker: NSView {
   private let defaults = UserDefaults.standard
   private lazy var accessibilityPermission = AccessibilityPermissionWindow(
     appName: "ScreenCaptureModoki",
-    purpose: "スクロール撮影でウィンドウを自動スクロールするために必要です。矩形撮影だけなら不要です。",
+    purpose: "Required to scroll a window during capture. Region capture works without it.",
     isGranted: { CGPreflightPostEventAccess() },
     openSettings: { [weak self] in
       guard let self else { return false }
@@ -65,22 +65,24 @@ final class Picker: NSView {
     item.button?.image = NSImage(
       systemSymbolName: "camera.viewfinder", accessibilityDescription: "ScreenCaptureModoki")
     let menu = NSMenu()
-    menu.addItem(withTitle: "矩形を撮影    ⌃⌥⌘A", action: #selector(snap), keyEquivalent: "").target =
-      self
-    menu.addItem(withTitle: "スクロール撮影…", action: #selector(pick), keyEquivalent: "").target = self
-    menu.addItem(withTitle: "撮影を停止", action: #selector(stop), keyEquivalent: "").target = self
+    let region = menu.addItem(withTitle: "Capture Region…", action: #selector(snap), keyEquivalent: "a")
+    region.keyEquivalentModifierMask = [.control, .option, .command]
+    region.target = self
+    menu.addItem(withTitle: "Capture Scrolling Window…", action: #selector(pick), keyEquivalent: "")
+      .target = self
+    menu.addItem(withTitle: "Stop Capture", action: #selector(stop), keyEquivalent: "").target = self
     menu.addItem(.separator())
     menu.delegate = self
-    menu.addItem(withTitle: "画面収録", action: #selector(openScreen), keyEquivalent: "").target = self
+    menu.addItem(withTitle: "Screen Recording", action: #selector(openScreen), keyEquivalent: "").target = self
     menu.items.last?.tag = 101
-    menu.addItem(withTitle: "アクセシビリティ", action: #selector(openAccessibility), keyEquivalent: "")
+    menu.addItem(withTitle: "Accessibility", action: #selector(openAccessibility), keyEquivalent: "")
       .target = self
     menu.items.last?.tag = 102
-    menu.addItem(withTitle: "このアプリをFinderに表示", action: #selector(reveal), keyEquivalent: "")
+    menu.addItem(withTitle: "Show in Finder", action: #selector(reveal), keyEquivalent: "")
       .target = self
     menu.addItem(.separator())
     menu.addItem(
-      withTitle: "終了", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+      withTitle: "Quit ScreenCaptureModoki", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     item.menu = menu
     var spec = EventTypeSpec(
       eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
@@ -99,13 +101,15 @@ final class Picker: NSView {
       UInt32(kVK_ANSI_A), UInt32(cmdKey | optionKey | controlKey),
       EventHotKeyID(signature: 123456, id: 1), GetApplicationEventTarget(), 0, &shortcut) != noErr
     {
-      warn("⌃⌥⌘A を登録できません。ほかのアプリのショートカットを確認してください。")
+      warn("Shortcut Unavailable", detail: "Could not register ⌃⌥⌘A. Use Capture Region from the menu.")
     }
   }
-  func warn(_ message: String) {
+  func warn(_ message: String, detail: String = "") {
     NSApp.activate()
     let a = NSAlert()
+    a.alertStyle = .warning
     a.messageText = message
+    a.informativeText = detail
     a.runModal()
   }
   func begin() -> Bool {
@@ -127,7 +131,7 @@ final class Picker: NSView {
     for p in previews.values where !p.editing { p.window?.orderOut(nil) }
     return true
   }
-  func finish(_ image: CGImage? = nil, _ note: String = "撮影しました", scale: CGFloat? = nil) {
+  func finish(_ image: CGImage? = nil, _ note: String = "Screenshot", scale: CGFloat? = nil) {
     busy = false
     if let escape {
       UnregisterEventHotKey(escape)
@@ -170,9 +174,9 @@ final class Picker: NSView {
   }
   func menuNeedsUpdate(_ menu: NSMenu) {
     menu.item(withTag: 101)?.title =
-      "画面収録（" + (CGPreflightScreenCaptureAccess() ? "許可済み" : "未許可") + "）…"
+      "Screen Recording (" + (CGPreflightScreenCaptureAccess() ? "Granted" : "Not Granted") + ")…"
     menu.item(withTag: 102)?.title =
-      "アクセシビリティ（" + (CGPreflightPostEventAccess() ? "許可済み" : "未許可") + "）…"
+      "Accessibility (" + (CGPreflightPostEventAccess() ? "Granted" : "Not Granted") + ")…"
   }
   @objc func reveal() {
     NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
@@ -204,15 +208,13 @@ final class Picker: NSView {
       p.backgroundColor = NSColor.black.withAlphaComponent(0.15)
       p.hidesOnDeactivate = false
       let v = Picker(frame: NSRect(origin: .zero, size: screen.frame.size))
-      let hint = NSTextField(labelWithString: "  スクロールする場所をクリック    •    Esc で終了  ")
-      hint.font = .boldSystemFont(ofSize: 17)
-      hint.textColor = .white
-      hint.backgroundColor = .black
-      hint.drawsBackground = true
-      hint.sizeToFit()
-      hint.setFrameOrigin(
-        NSPoint(x: v.bounds.midX - hint.frame.width / 2, y: v.bounds.height - 100))
+      let hint = PickerHint()
       v.addSubview(hint)
+      hint.translatesAutoresizingMaskIntoConstraints = false
+      NSLayoutConstraint.activate([
+        hint.centerXAnchor.constraint(equalTo: v.centerXAnchor),
+        hint.topAnchor.constraint(equalTo: v.topAnchor, constant: 56),
+      ])
       v.choose = { [weak self] point in self?.select(point) }
       p.contentView = v
       panels.append(p)
@@ -239,7 +241,7 @@ final class Picker: NSView {
       var strip = Strip()
       var scale: CGFloat = 1
       let step = max(1, min(320, Int(frame.height * 0.26)))
-      var note = "スクロール撮影"
+      var note = "Scroll Capture"
       func stillSelected() -> Bool {
         guard
           let front = windows().first(where: {
@@ -269,9 +271,9 @@ final class Picker: NSView {
       var retry = 0
       var lines = false
       while strip.pieces.count < 32 {
-        item.button?.title = " \(strip.pieces.count+1)  Esc"
+        item.button?.title = " \(strip.pieces.count + 1) · Esc"
         guard let image = await capture(["-o", "-l", String(id)]) else {
-          note = "撮影エラー"
+          note = "Capture Failed"
           break
         }
         scale = CGFloat(image.width) / frame.width
@@ -281,40 +283,40 @@ final class Picker: NSView {
           return copy
         }.value
         if stopped {
-          note = "停止"
+          note = "Stopped"
           break
         }
         if !strip.failure.isEmpty {
           note = strip.failure
-          if retry == 0 && (note == "移動なし" || note == "重なりを検出できず") {
+          if retry == 0 && (note == "No Movement" || note == "No Overlap") {
             retry = 1
             try? await Task.sleep(for: .milliseconds(500))
             continue
           }
-          if retry == 1 && note == "移動なし" && !lines {
+          if retry == 1 && note == "No Movement" && !lines {
             retry = 2
             lines = true
           } else {
-            if note == "移動なし" && strip.pieces.count > 1 { note = "末尾または移動なし" }
+            if note == "No Movement" && strip.pieces.count > 1 { note = "No Further Movement" }
             break
           }
         } else {
           retry = 0
           if strip.pieces.count == 32 {
-            note = "枚数上限"
+            note = "Frame Limit"
             break
           }
         }
         guard await scroll(lines: lines) else {
-          note = "対象または権限の変更"
+          note = "Target or Permission Changed"
           break
         }
         try? await Task.sleep(for: .milliseconds(550))
       }
-      note += "・\(strip.pieces.count)枚"
+      note += " · \(strip.pieces.count) \(strip.pieces.count == 1 ? "frame" : "frames")"
       let result = await Task.detached { [strip] in strip.result() }.value
       finish(result, note, scale: scale)
-      if result == nil { warn("ウィンドウを撮影できませんでした。") }
+      if result == nil { warn("Capture Failed", detail: "The window could not be captured.") }
     }
   }
 }
