@@ -43,6 +43,22 @@ final class Picker: NSView {
   var panels = [NSPanel]()
   var busy = false, stopped = false
   private let defaults = UserDefaults.standard
+  private lazy var accessibilityPermission = AccessibilityPermissionWindow(
+    appName: "ScreenCaptureModoki",
+    purpose: "スクロール撮影でウィンドウを自動スクロールするために必要です。矩形撮影だけなら不要です。",
+    isGranted: { CGPreflightPostEventAccess() },
+    openSettings: { [weak self] in
+      guard let self else { return false }
+      // Register the process only when the user explicitly asks to open the settings.
+      if !CGPreflightPostEventAccess() && !self.defaults.bool(forKey: "requestedAccessibility") {
+        self.defaults.set(true, forKey: "requestedAccessibility")
+        _ = CGRequestPostEventAccess()
+      }
+      guard let url = URL(
+        string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+      else { return false }
+      return NSWorkspace.shared.open(url)
+    })
   var shortcut: EventHotKeyRef?
   var escape: EventHotKeyRef?
   func applicationDidFinishLaunching(_ notification: Notification) {
@@ -167,23 +183,12 @@ final class Picker: NSView {
     NSWorkspace.shared.open(url)
   }
   @objc func openAccessibility() {
-    let url = URL(
-      string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
-    if !NSWorkspace.shared.open(url) {
-      warn("システム設定の「プライバシーとセキュリティ」→「アクセシビリティ」で ScreenCaptureModoki をオンにしてください。")
-    }
+    accessibilityPermission.show()
   }
   @objc func pick() {
     guard !busy else { return }
     guard CGPreflightPostEventAccess() else {
-      if defaults.bool(forKey: "requestedAccessibility") || AXIsProcessTrusted() {
-        openAccessibility()
-      } else {
-        defaults.set(true, forKey: "requestedAccessibility")
-        NSApp.activate()
-        let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-        _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
-      }
+      openAccessibility()
       return
     }
     guard begin() else { return }

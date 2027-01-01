@@ -38,6 +38,24 @@ import Cocoa
     return c.makeImage()!
   }
   @MainActor static func main() {
+    // Inject permission state; never request real macOS permissions in tests.
+    var granted = false, callbackCount = 0
+    var ready = false
+    let permission = AccessibilityPermissionWindow(
+      appName: "ScreenCaptureModoki", purpose: "Test", isGranted: { granted },
+      onGranted: { callbackCount += 1; return ready },
+      openSettings: { false }, revealInFinder: {})
+    precondition(!permission.refresh() && callbackCount == 0)
+    granted = true
+    precondition(!permission.refresh() && callbackCount == 1)
+    ready = true
+    precondition(permission.refresh() && callbackCount == 2)
+    precondition(permission.refresh() && callbackCount == 2)
+    granted = false
+    precondition(!permission.refresh() && callbackCount == 2)
+    granted = true
+    precondition(permission.refresh() && callbackCount == 3)
+    print("OK: accessibility permission state and retry without TCC")
     for display in [
       CGRect(x: 0, y: 70, width: 1440, height: 800),
       CGRect(x: -1280, y: -300, width: 1280, height: 720),
