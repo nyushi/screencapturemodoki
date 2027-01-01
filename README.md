@@ -1,0 +1,65 @@
+# ScreenCaptureModoki
+
+「もどき」シリーズのスクリーンショット用メニューバーアプリです。⌘⌥⌃A で範囲を選び、カーソル近くのサムネイルからそのままコピーできます。矢印・直線・文字を加えてからコピーすることもできます。
+
+## インストール
+
+配布版は **Apple Silicon 搭載の Mac、macOS 14 Sonoma 以降**に対応します。Apple Development 証明書で署名しており、Apple の公証は受けていません。macOS が起動を制限する場合があります。
+
+[Homebrew](https://brew.sh/) で [nyushi/tap](https://github.com/nyushi/homebrew-tap) を追加してインストールします。
+
+```sh
+brew tap nyushi/tap
+brew install --cask nyushi/tap/screencapturemodoki
+open -a ScreenCaptureModoki
+```
+
+手動で導入する場合は [Releases](https://github.com/nyushi/screencapturemodoki/releases/latest) から ZIP をダウンロードし、展開したアプリを「アプリケーション」に移動して起動します。
+
+## 初回設定
+
+1. メニューバーのカメラから「矩形を撮影」を選びます。システム設定の「プライバシーとセキュリティ」→「画面収録」（OS によっては「画面とシステムオーディオ録音」）で ScreenCaptureModoki をオンにします。
+2. 再起動を求められた場合はアプリを終了して開き直します。カメラメニューの「画面収録」で許可状態を確認できます。
+3. 自動スクロールを使う場合のみ「アクセシビリティ」も許可してください。別のコピーが登録されている場合は「このアプリをFinderに表示」で使用中のアプリを確認できます。
+
+撮影には macOS 標準の screencapture を使用します。一時 PNG は読み込み処理の終了時に削除します。アプリから画像を外部に送信する処理はありません。
+
+## 更新と削除
+
+カメラメニューの「終了」でアプリを閉じてから更新します。
+
+```sh
+brew update
+brew upgrade --cask nyushi/tap/screencapturemodoki
+open -a ScreenCaptureModoki
+```
+
+削除する場合は終了後に `brew uninstall --cask nyushi/tap/screencapturemodoki` を実行します。
+
+## 矩形撮影
+
+1. ⌘⌥⌃A を押してキーを離し、範囲をドラッグします。Esc でキャンセルできます。Shottr とキーが重なる場合はメニューの「矩形を撮影」からも使えます。
+2. カーソルの近くに表示されるサムネイルで「コピー」を押すと PNG がクリップボードに入り、ポップアップが閉じます。
+3. 「編集」では直線と矢印はドラッグ、文字は配置する左下の位置をクリックして入力します。色は描画前に選択します。⌘Z で取り消し、⌘C または「編集結果をコピー」で注釈込みの画像をコピーします。拡大縮小はピンチ操作です。⌘W で編集画面を閉じます。閉じると編集内容は破棄されます。
+
+## スクロール撮影（試験機能）
+
+初回は「スクロール撮影…」から macOS に操作許可をリクエストします。確認画面が出ない場合はカメラメニューの「アクセシビリティ（未許可）…」を選びます。ScreenCaptureModoki をオンにして、もう一度「スクロール撮影…」を選んでください。対象ウィンドウを手前に出し、取り込みたい開始位置まで移動してください。カメラメニューの「スクロール撮影…」を選び、スクロールする領域内をクリックします。
+
+ウィンドウ全体を撮影しながら下方向に自動スクロールします。撮影中は対象を動かさず、途中で止める場合は Esc を押してください。停止時までに結合できた画像が表示されます。撮影後のスクロール位置は元に戻りません。
+
+最大32枚、合成上限は約6500万画素です。変化がない場合や重なりを検出できない場合も終了します。余白や繰り返しが多いページ、動画、遅延読み込み、固定サイドバー、独自のスクロール動作がある画面では、途中終了や継ぎ目のずれが起こり得ます。
+
+## ビルドとテスト
+
+Xcode または Command Line Tools の Swift を使用します。外部パッケージは不要です。更新時も同じ署名を使うため、`security find-identity -v -p codesigning` で確認した Apple Development 証明書の SHA-1 を `.signing-identity` に1行で保存します。環境変数 `CODE_SIGN_IDENTITY` でも指定できます。署名できない場合はビルドを停止します。
+
+```sh
+./build.sh
+swiftc -module-cache-path .cache Stitch.swift Editor.swift Tests.swift -o .cache/tests
+.cache/tests --window-test
+```
+
+### 配布準備
+
+公開配布する場合は、明示した証明書で署名・厳密検証した新規ステージングのアプリからアーカイブを作成し、展開後に `codesign --verify --strict` で再検証します。稼働中・Finder で操作したアプリのコピーをそのまま配布しないでください。Apple Development 署名は Developer ID による署名・公証とは異なります。`.signing-identity` や秘密鍵は Git 管理に含めないでください。
