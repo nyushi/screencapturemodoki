@@ -2,23 +2,6 @@ import ApplicationServices
 import Carbon
 import Cocoa
 
-func capture(_ args: [String]) async -> CGImage? {
-  await Task.detached {
-    let file = FileManager.default.temporaryDirectory.appendingPathComponent(
-      UUID().uuidString + ".png")
-    defer { try? FileManager.default.removeItem(at: file) }
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-    process.arguments = ["-x"] + args + [file.path]
-    do { try process.run() } catch { return nil }
-    process.waitUntilExit()
-    guard process.terminationStatus == 0, let data = try? Data(contentsOf: file),
-      let src = CGImageSourceCreateWithData(data as CFData, nil)
-    else { return nil }
-    return CGImageSourceCreateImageAtIndex(src, 0, nil)
-  }.value
-}
-
 func windows() -> [[String: Any]] {
   CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
     as? [[String: Any]] ?? []
@@ -41,7 +24,10 @@ final class Picker: NSView {
   let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
   var previews = [UUID: Preview]()
   var panels = [NSPanel]()
-  var busy = false, stopped = false
+  private var activeSession: CaptureSession?
+  private var deadlineTask: Task<Void, Never>?
+  private let workGate = WorkGate()
+  var busy: Bool { activeSession != nil }
   private let defaults = UserDefaults.standard
   private let loginItem = NSMenuItem(
     title: "Launch at Login", action: #selector(toggleLogin), keyEquivalent: "")
@@ -116,10 +102,16 @@ final class Picker: NSView {
     a.informativeText = detail
     a.runModal()
   }
-  func begin() -> Bool {
-    guard !busy else {
+  func begin(timeout: Duration) -> CaptureSession? {
+    guard !busy, !workGate.isBusy else {
       NSSound.beep()
-      return false
+      return nil
+    }
+    // Do not discard screenshots or edits behind the user's back.
+    guard let allowance = CaptureBudget.remainingPreviewBytes(previews.values.map(\.estimatedBytes))
+    else {
+      warn("Screenshot Storage Limit", detail: "Copy or close an existing screenshot before capturing another.")
+      return nil
     }
     guard CGPreflightScreenCaptureAccess() else {
       if defaults.bool(forKey: "requestedScreenCapture") {
@@ -128,52 +120,93 @@ final class Picker: NSView {
         defaults.set(true, forKey: "requestedScreenCapture")
         CGRequestScreenCaptureAccess()
       }
-      return false
+      return nil
     }
-    busy = true
-    stopped = false
+    guard workGate.acquire() else { return nil }
+    let session = CaptureSession(previewAllowance: allowance)
+    activeSession = session
+    deadlineTask = Task { [weak self, weak session] in
+      do { try await Task.sleep(for: timeout) } catch { return }
+      guard let self, let session else { return }
+      self.cancel(session, reason: .timedOut)
+    }
     for p in previews.values where !p.editing { p.window?.orderOut(nil) }
-    return true
+    return session
   }
-  func finish(_ image: CGImage? = nil, _ note: String = "Screenshot", scale: CGFloat? = nil) {
-    busy = false
+
+  private func finish(_ session: CaptureSession, _ frame: CaptureFrame? = nil,
+                      _ note: String = "Screenshot", scale: CGFloat? = nil) {
+    // A completion from an older capture cannot clear or populate a new one.
+    guard activeSession === session else { return }
+    deadlineTask?.cancel()
+    deadlineTask = nil
+    activeSession = nil
+    workGate.release()
+    dismiss()
     if let escape {
       UnregisterEventHotKey(escape)
       self.escape = nil
     }
     item.button?.title = ""
     for p in previews.values where !p.editing { p.window?.orderFrontRegardless() }
-    guard let image else { return }
+    guard let frame else {
+      if session.cancellation.reason == .timedOut {
+        warn("Capture Timed Out", detail: "Start a new capture when you are ready.")
+      }
+      return
+    }
+    guard let remaining = CaptureBudget.remainingPreviewBytes(previews.values.map(\.estimatedBytes)),
+      let cost = frame.previewBytes, cost <= remaining
+    else {
+      warn("Screenshot Storage Limit", detail: "The new screenshot would exceed the storage limit. Copy or close an existing screenshot, then try again.")
+      return
+    }
     let id = UUID()
     let p = Preview(
-      image,
+      frame.image,
       scale: scale ?? NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })?
-        .backingScaleFactor ?? 1, note: note)
+        .backingScaleFactor ?? 1, note: note, estimatedBytes: cost, workGate: workGate)
     previews[id] = p
     p.closed = { [weak self] in self?.previews[id] = nil }
   }
+
   @objc func snap() {
-    guard begin() else { return }
+    guard let session = begin(timeout: .seconds(120)) else { return }
     Task {
-      while NSEvent.modifierFlags.contains(.control) && !stopped {
+      while NSEvent.modifierFlags.contains(.control) && !session.stopped {
         try? await Task.sleep(for: .milliseconds(30))
       }
-      if stopped {
-        finish()
-        return
+      guard !session.stopped else { finish(session); return }
+      let result = await capture(["-i", "-s"], session: session, timeout: .seconds(120),
+                                 previewAllowance: session.previewAllowance)
+      switch result {
+      case .success(let frame):
+        // A stop during selection or decoding must not create a late preview.
+        finish(session, session.stopped ? nil : frame)
+      case .failure(let error):
+        finish(session)
+        if error == .memoryLimit {
+          warn("Screenshot Storage Limit", detail: "The selected image exceeds the capture limit or remaining preview storage. Select a smaller area or close an existing screenshot.")
+        } else if error == .readFailed {
+          warn("Capture Failed", detail: "The screenshot could not be read.")
+        }
       }
-      finish(await capture(["-i", "-s"]))
+    }
+  }
+
+  private func cancel(_ session: CaptureSession, reason: CaptureStop) {
+    guard activeSession === session else { return }
+    session.stop(reason)
+    if !panels.isEmpty {
+      dismiss()
+      finish(session)
     }
   }
   @objc func stop() {
-    stopped = true
-    if !panels.isEmpty {
-      dismiss()
-      finish()
-    }
+    if let session = activeSession { cancel(session, reason: .user) }
   }
   func dismiss() {
-    panels.forEach { $0.orderOut(nil) }
+    panels.forEach { $0.close() }
     panels.removeAll()
   }
   func menuNeedsUpdate(_ menu: NSMenu) {
@@ -205,7 +238,7 @@ final class Picker: NSView {
       openAccessibility()
       return
     }
-    guard begin() else { return }
+    guard let session = begin(timeout: .seconds(180)) else { return }
     RegisterEventHotKey(
       UInt32(kVK_Escape), 0, EventHotKeyID(signature: 123456, id: 2), GetApplicationEventTarget(),
       0, &escape)
@@ -225,13 +258,16 @@ final class Picker: NSView {
         hint.centerXAnchor.constraint(equalTo: v.centerXAnchor),
         hint.topAnchor.constraint(equalTo: v.topAnchor, constant: 56),
       ])
-      v.choose = { [weak self] point in self?.select(point) }
+      v.choose = { [weak self, weak session] point in
+        if let session { self?.select(point, session: session) }
+      }
       p.contentView = v
       panels.append(p)
       p.orderFrontRegardless()
     }
   }
-  func select(_ point: CGPoint) {
+  func select(_ point: CGPoint, session: CaptureSession) {
+    guard activeSession === session, !session.stopped, !panels.isEmpty else { return }
     dismiss()
     guard
       let target = windows().first(where: {
@@ -239,7 +275,7 @@ final class Picker: NSView {
       }),
       let id = target[kCGWindowNumber as String] as? Int
     else {
-      finish()
+      finish(session)
       return
     }
     let frame = rect(target)
@@ -248,7 +284,7 @@ final class Picker: NSView {
     }
     Task {
       try? await Task.sleep(for: .milliseconds(300))
-      var strip = Strip()
+      var strip = Strip(previewAllowance: session.previewAllowance)
       var scale: CGFloat = 1
       let step = max(1, min(320, Int(frame.height * 0.26)))
       var note = "Scroll Capture"
@@ -261,11 +297,11 @@ final class Picker: NSView {
         return front[kCGWindowNumber as String] as? Int == id && rect(front) == frame
       }
       @MainActor func scroll(lines: Bool) async -> Bool {
-        guard stillSelected(), CGPreflightPostEventAccess() else { return false }
+        guard !session.stopped, stillSelected(), CGPreflightPostEventAccess() else { return false }
         // Smaller deltas keep apps that accelerate large wheel events within the overlap.
         let count = lines ? 1 : 8
         for j in 0..<count {
-          if stopped { break }
+          if session.stopped { break }
           let delta = lines ? min(4, max(1, step / 50)) : step * (j + 1) / count - step * j / count
           guard
             let event = CGEvent(
@@ -280,19 +316,27 @@ final class Picker: NSView {
       }
       var retry = 0
       var lines = false
-      while strip.pieces.count < 32 {
+      while strip.pieces.count < 32 && !session.stopped {
         item.button?.title = " \(strip.pieces.count + 1) · Esc"
-        guard let image = await capture(["-o", "-l", String(id)]) else {
-          note = "Capture Failed"
+        if !strip.pieces.isEmpty && !stillSelected() {
+          note = "Target or Permission Changed"
           break
         }
-        scale = CGFloat(image.width) / frame.width
-        strip = await Task.detached { [strip, scale] in
+        let result = await capture(["-o", "-l", String(id)], session: session, timeout: .seconds(30))
+        guard case .success(let captured) = result else {
+          if case .failure(.memoryLimit) = result { note = "Image Memory Limit" }
+          else { note = "Capture Failed" }
+          break
+        }
+        scale = CGFloat(captured.image.width) / frame.width
+        let cancellation = session.cancellation
+        strip = await Task.detached { [strip, scale, captured, cancellation] in
           var copy = strip
-          _ = copy.append(image, expected: Int(CGFloat(step) * scale))
+          _ = copy.append(captured.image, expected: Int(CGFloat(step) * scale),
+                          encodedBytes: captured.encodedBytes, cancelled: { cancellation.reason != nil })
           return copy
         }.value
-        if stopped {
+        if session.stopped {
           note = "Stopped"
           break
         }
@@ -323,10 +367,17 @@ final class Picker: NSView {
         }
         try? await Task.sleep(for: .milliseconds(550))
       }
+      if session.cancellation.reason == .timedOut { note = "Time Limit" }
+      else if session.stopped { note = "Stopped" }
+      let explanation = note
       note += " · \(strip.pieces.count) \(strip.pieces.count == 1 ? "frame" : "frames")"
       let result = await Task.detached { [strip] in strip.result() }.value
-      finish(result, note, scale: scale)
-      if result == nil { warn("Capture Failed", detail: "The window could not be captured.") }
+      let combined = result.map { CaptureFrame(image: $0, encodedBytes: strip.firstEncodedBytes) }
+      // Stop preserves the successfully stitched portion; a late frame is never added.
+      finish(session, combined, note, scale: scale)
+      if result == nil && !session.stopped {
+        warn("Capture Failed", detail: explanation + ". The window could not be captured.")
+      }
     }
   }
 }

@@ -74,8 +74,11 @@ struct Mark {
 final class Canvas: NSView {
   let source: CGImage
   let picture: NSImage
+  static let maxMarks = 2_048
+  static let maxTextBytes = 16_384
   var marks = [Mark]()
   var draft: Mark?
+  private(set) var revision = 0
   let tools = NSSegmentedControl(
     labels: ["Line", "Arrow", "Text"], trackingMode: .selectOne, target: nil, action: nil)
   let ink = NSColorWell()
@@ -113,8 +116,12 @@ final class Canvas: NSView {
       alert.window.initialFirstResponder = field
       if alert.runModal() == .alertFirstButtonReturn && !field.stringValue.isEmpty {
         m.text = field.stringValue
-        marks.append(m)
-        needsDisplay = true
+        if !appendMark(m) {
+          let limit = NSAlert()
+          limit.messageText = "Annotation Limit"
+          limit.informativeText = "Undo an annotation or use shorter text before adding another."
+          limit.runModal()
+        }
       }
     } else {
       draft = m
@@ -127,17 +134,27 @@ final class Canvas: NSView {
   override func mouseUp(with event: NSEvent) {
     guard var m = draft else { return }
     m.to = convert(event.locationInWindow, from: nil)
-    if m.from != m.to { marks.append(m) }
+    if m.from != m.to && !appendMark(m) { NSSound.beep() }
     draft = nil
     needsDisplay = true
   }
+  @discardableResult
+  func appendMark(_ mark: Mark) -> Bool {
+    guard marks.count < Self.maxMarks, mark.text.utf8.count <= Self.maxTextBytes else { return false }
+    marks.append(mark)
+    revision &+= 1
+    needsDisplay = true
+    return true
+  }
   @objc func undoMark() {
-    _ = marks.popLast()
+    if marks.popLast() != nil { revision &+= 1 }
     needsDisplay = true
   }
   func rendered() -> CGImage? {
     if marks.isEmpty { return source }
-    guard let c = bitmap(source.width, source.height) else { return nil }
+    guard CaptureBudget.bytes(source) != nil, bounds.width > 0, bounds.height > 0,
+      let c = bitmap(source.width, source.height)
+    else { return nil }
     c.scaleBy(x: CGFloat(source.width) / bounds.width, y: CGFloat(source.height) / bounds.height)
     c.draw(source, in: bounds)
     NSGraphicsContext.saveGraphicsState()
@@ -174,11 +191,17 @@ final class PreviewPanel: NSPanel {
 
 final class Preview: NSWindowController, NSWindowDelegate {
   let canvas: Canvas
+  let estimatedBytes: Int
+  private let workGate: WorkGate
+  private var didClose = false
   var editing = false
   var closed: (() -> Void)?
   private let present: Bool
-  init(_ image: CGImage, scale: CGFloat, note: String, present: Bool = true) {
+  init(_ image: CGImage, scale: CGFloat, note: String, present: Bool = true,
+       estimatedBytes: Int? = nil, workGate: WorkGate? = nil) {
     self.present = present
+    self.estimatedBytes = estimatedBytes ?? CaptureBudget.previewBytes(image) ?? Int.max
+    self.workGate = workGate ?? WorkGate()
     canvas = Canvas(image, scale: scale)
     let w = PreviewPanel(
       contentRect: NSRect(x: 0, y: 0, width: 330, height: 234), styleMask: [.titled, .closable],
@@ -210,7 +233,10 @@ final class Preview: NSWindowController, NSWindowDelegate {
     if present { w.orderFrontRegardless() }
   }
   required init?(coder: NSCoder) { fatalError() }
-  func windowWillClose(_ notification: Notification) { closed?() }
+  func windowWillClose(_ notification: Notification) {
+    didClose = true
+    closed?()
+  }
   func layout(_ view: NSView, leading: [NSView], trailing: [NSView], toolbarAtTop: Bool = false) {
     let root = NSView()
     window!.contentView = root
@@ -293,14 +319,41 @@ final class Preview: NSWindowController, NSWindowDelegate {
     }
   }
   @objc func copyImage() {
-    guard let image = canvas.rendered(),
-      let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
-    else {
+    // Only one large capture or encoding operation may overlap the retained previews.
+    guard workGate.acquire() else { NSSound.beep(); return }
+    guard let image = canvas.rendered() else {
+      workGate.release()
       NSSound.beep()
       return
     }
-    let board = NSPasteboard.general
-    board.clearContents()
-    if board.setData(png, forType: .png) { close() } else { NSSound.beep() }
+    let gate = workGate
+    let revision = canvas.revision
+    let wasEditing = editing
+    Task { [weak self, gate, image] in
+      defer { gate.release() }
+      let png = await Task.detached { encodePNG(image) }.value
+      // Closing an editor while encoding must not later overwrite the clipboard.
+      guard let self, !self.didClose else { return }
+      // A late encode result must not discard new edits or a newly opened editor.
+      guard self.canvas.revision == revision, self.canvas.draft == nil,
+        self.editing == wasEditing
+      else {
+        let alert = NSAlert()
+        alert.messageText = "Screenshot Changed"
+        alert.informativeText = "Copy again to include your latest edits. The screenshot remains open."
+        alert.runModal()
+        return
+      }
+      guard let png else {
+        let alert = NSAlert()
+        alert.messageText = "Copy Failed"
+        alert.informativeText = "The image could not be encoded within the memory limit. The screenshot remains open."
+        alert.runModal()
+        return
+      }
+      let board = NSPasteboard.general
+      board.clearContents()
+      if board.setData(png, forType: .png) { self.close() } else { NSSound.beep() }
+    }
   }
 }

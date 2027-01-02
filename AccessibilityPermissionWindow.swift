@@ -15,6 +15,8 @@ final class AccessibilityPermissionWindow: NSObject, NSWindowDelegate {
     private var detailLabel: NSTextField?
     private var stack: NSStackView?
     private var timer: Timer?
+    private let now: () -> ContinuousClock.Instant
+    private var monitorUntil: ContinuousClock.Instant?
     private var ready = false
     private var closeToken: UUID?
     private let width: CGFloat = 320
@@ -28,13 +30,15 @@ final class AccessibilityPermissionWindow: NSObject, NSWindowDelegate {
          },
          revealInFinder: @escaping () -> Void = {
              NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
-         }) {
+         },
+         now: @escaping () -> ContinuousClock.Instant = { .now }) {
         self.appName = appName
         self.purpose = purpose
         self.isGranted = isGranted
         self.onGranted = onGranted
         self.openSettings = openSettings
         self.revealInFinder = revealInFinder
+        self.now = now
         super.init()
         NotificationCenter.default.addObserver(self, selector: #selector(didBecomeActive),
                                                name: NSApplication.didBecomeActiveNotification, object: nil)
@@ -60,25 +64,38 @@ final class AccessibilityPermissionWindow: NSObject, NSWindowDelegate {
         return ready
     }
 
-    /// Keep watching even when the user closes the help window and uses Settings.
+    /// Watch briefly while the user uses Settings; do not poll forever after dismissal.
     func startMonitoring() {
         if refresh() { return }
+        monitorUntil = now().advanced(by: .seconds(120))
         guard timer == nil else { return }
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] timer in
             Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.refresh()
+                self?.monitoringTick()
             }
             if self == nil { timer.invalidate() }
         }
+        timer.tolerance = 0.2
         self.timer = timer
         RunLoop.main.add(timer, forMode: .common)
+    }
+
+    func monitoringTick() {
+        guard let monitorUntil else { return }
+        if now() >= monitorUntil {
+            stopMonitoring()
+            return
+        }
+        refresh()
     }
 
     func stopMonitoring() {
         timer?.invalidate()
         timer = nil
+        monitorUntil = nil
     }
+
+    var isMonitoring: Bool { timer != nil }
 
     var isShowing: Bool { window?.isVisible == true }
 
@@ -96,6 +113,7 @@ final class AccessibilityPermissionWindow: NSObject, NSWindowDelegate {
     }
 
     func close() {
+        stopMonitoring()
         closeToken = nil
         window?.orderOut(nil)
     }

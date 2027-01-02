@@ -38,7 +38,7 @@ import ServiceManagement
     NSGraphicsContext.restoreGraphicsState()
     return c.makeImage()!
   }
-  @MainActor static func main() {
+  @MainActor static func main() async {
     // Inject permission state; never request real macOS permissions in tests.
     var granted = false, callbackCount = 0
     var ready = false
@@ -57,6 +57,44 @@ import ServiceManagement
     granted = true
     precondition(permission.refresh() && callbackCount == 3)
     print("OK: accessibility permission state and retry without TCC")
+    var mockNow = ContinuousClock.now
+    var mockGranted = false
+    let monitor = AccessibilityPermissionWindow(
+      appName: "Test", purpose: "Test", isGranted: { mockGranted },
+      openSettings: { false }, revealInFinder: {}, now: { mockNow })
+    monitor.startMonitoring()
+    precondition(monitor.isMonitoring)
+    monitor.close()
+    precondition(!monitor.isMonitoring)
+    monitor.startMonitoring()
+    precondition(monitor.isMonitoring)
+    mockNow = mockNow.advanced(by: .seconds(121))
+    monitor.monitoringTick()
+    precondition(!monitor.isMonitoring)
+    monitor.startMonitoring()
+    mockGranted = true
+    precondition(monitor.refresh() && !monitor.isMonitoring)
+    print("OK: permission monitor stops on dismissal, timeout and success")
+
+    // Harmless local subprocesses test the actual async wait/stop path; no capture, TCC or login actions.
+    let sleepURL = URL(fileURLWithPath: "/bin/sleep")
+    let cancelledSession = CaptureSession()
+    let runner = Task { await cancelledSession.run(sleepURL, arguments: ["10"], timeout: .seconds(3)) }
+    try? await Task.sleep(for: .milliseconds(100))
+    let started = ContinuousClock.now
+    cancelledSession.stop(.user)
+    let cancelledResult = await runner.value
+    precondition(!cancelledResult && cancelledSession.cancellation.reason == .user)
+    precondition(started.duration(to: .now) < .seconds(3))
+    let timeoutSession = CaptureSession()
+    let timedOut = await timeoutSession.run(sleepURL, arguments: ["10"], timeout: .milliseconds(100))
+    precondition(!timedOut && timeoutSession.cancellation.reason == .timedOut)
+    let missing = CaptureSession()
+    let missingResult = await missing.run(URL(fileURLWithPath: "/nonexistent-modoki-process"),
+                                          arguments: [], timeout: .seconds(1))
+    precondition(!missingResult)
+    print("OK: asynchronous subprocess cancellation, timeout and launch failure")
+
     for display in [
       CGRect(x: 0, y: 70, width: 1440, height: 800),
       CGRect(x: -1280, y: -300, width: 1280, height: 720),
@@ -226,5 +264,63 @@ import ServiceManagement
     }
     print("OK: annotations, undo, resolution")
     print("OK: fixed header/footer, partial scroll, duplicate frame, pixel comparison")
+
+    precondition(CaptureBudget.bytes(width: 3840, height: 2160) == 33_177_600)
+    precondition(CaptureBudget.bytes(width: Int.max, height: 2) == nil)
+    precondition(CaptureBudget.bytes(width: 32769, height: 1) == nil)
+    precondition(CaptureBudget.bytes(width: 8192, height: 8192) == nil)
+    precondition(CaptureBudget.remainingPreviewBytes(Array(repeating: 1, count: 8)) == nil)
+    precondition(CaptureBudget.remainingPreviewBytes([CaptureBudget.maxPreviewBytes]) == nil)
+    precondition(CaptureBudget.remainingPreviewBytes([100]) == CaptureBudget.maxPreviewBytes - 100)
+    let gate = WorkGate()
+    precondition(gate.acquire() && !gate.acquire())
+    gate.release()
+    precondition(gate.acquire())
+    gate.release()
+
+    let source = frame(0)
+    let raw = CaptureBudget.bytes(source)!
+    var limited = Strip(previewAllowance: raw * 2 - 1)
+    precondition(!limited.append(source, expected: 100) && limited.pieces.isEmpty)
+    var partial = Strip(previewAllowance: raw * 2 + 100)
+    precondition(partial.append(source, expected: 170))
+    precondition(!partial.append(frame(170), expected: 170))
+    precondition(partial.failure == "Image Size Limit" && partial.height == source.height && partial.pieces.count == 1)
+    precondition(!partial.append(frame(170), expected: 170, cancelled: { true }))
+    precondition(partial.failure == "Stopped" && partial.pieces.count == 1)
+    var checks = 0
+    let cancelledMotion = Rows(source)!.motion(to: Rows(frame(170))!, expected: 170, cancelled: {
+      checks += 1
+      return checks > 100
+    })
+    precondition(cancelledMotion == nil && checks > 100)
+    let crop = CaptureBudget.independentCopy(source, cropping: CGRect(x: 0, y: 0, width: 128, height: 12))!
+    precondition(crop.width == 128 && crop.height == 12 && crop.bytesPerRow == 512)
+    precondition(CFDataGetLength(crop.dataProvider!.data!) == 128 * 12 * 4)
+    print("OK: image and preview budgets, partial result, independent crop backing and motion cancellation")
+
+    let png = encodePNG(source)!
+    let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+    try! png.write(to: temporary)
+    defer { try? FileManager.default.removeItem(at: temporary) }
+    guard case .success(let loaded) = readCapture(temporary, previewAllowance: nil) else {
+      preconditionFailure("PNG decode failed")
+    }
+    precondition(loaded.image.width == source.width && loaded.image.height == source.height)
+    precondition(Rows(loaded.image)!.pixels == Rows(source)!.pixels)
+    guard case .failure(.memoryLimit) = readCapture(temporary, previewAllowance: 1) else {
+      preconditionFailure("Oversized preview must be rejected before decode")
+    }
+    let note = Mark(tool: 0, from: .zero, color: .red, to: CGPoint(x: 1, y: 1))
+    let annotationCanvas = Canvas(source, scale: 1)
+    for _ in 0..<Canvas.maxMarks { precondition(annotationCanvas.appendMark(note)) }
+    let originalRevision = annotationCanvas.revision
+    precondition(!annotationCanvas.appendMark(note) && annotationCanvas.revision == originalRevision)
+    annotationCanvas.undoMark()
+    precondition(annotationCanvas.revision != originalRevision)
+    var long = note
+    long.text = String(repeating: "x", count: Canvas.maxTextBytes + 1)
+    precondition(!annotationCanvas.appendMark(long))
+    print("OK: PNG encode/decode, before-decode budget, annotation bounds and work serialization")
   }
 }
