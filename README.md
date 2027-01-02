@@ -63,3 +63,5 @@ swiftc -module-cache-path .cache Stitch.swift Editor.swift AccessibilityPermissi
 ### 配布準備
 
 公開配布する場合は、明示した証明書で署名・厳密検証した新規ステージングのアプリからアーカイブを作成し、展開後に `codesign --verify --strict` で再検証します。稼働中・Finder で操作したアプリのコピーをそのまま配布しないでください。Apple Development 署名は Developer ID による署名・公証とは異なります。`.signing-identity` や秘密鍵は Git 管理に含めないでください。
+
+アプリアイコンのベクター原稿は `Resources/AppIcon.svg`、配布時のアイコンは `Resources/AppIcon.icns` です。ビルド時に配布用アイコンをバンドルへコピーしてから署名します。メニューバーのモノクロアイコンは変更しません。

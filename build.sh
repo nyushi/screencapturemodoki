@@ -12,7 +12,8 @@ fi
 stage=$(mktemp -d)
 bundle="$stage/ScreenCaptureModoki.app"
 app="$bundle/Contents"
-mkdir -p "$app/MacOS"
+mkdir -p "$app/MacOS" "$app/Resources"
+install -m 644 Resources/AppIcon.icns "$app/Resources/AppIcon.icns"
 cat > "$app/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
@@ -20,8 +21,9 @@ cat > "$app/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>ScreenCaptureModoki</string>
 <key>CFBundleExecutable</key><string>ScreenCaptureModoki</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>6</string>
-<key>CFBundleShortVersionString</key><string>0.2.4</string>
+<key>CFBundleIconFile</key><string>AppIcon.icns</string>
+<key>CFBundleVersion</key><string>7</string>
+<key>CFBundleShortVersionString</key><string>0.2.5</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
 </dict></plist>
