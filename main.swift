@@ -43,6 +43,9 @@ final class Picker: NSView {
   var panels = [NSPanel]()
   var busy = false, stopped = false
   private let defaults = UserDefaults.standard
+  private let loginItem = NSMenuItem(
+    title: "Launch at Login", action: #selector(toggleLogin), keyEquivalent: "")
+  private lazy var loginService = LoginItem.live()
   private lazy var accessibilityPermission = AccessibilityPermissionWindow(
     appName: "ScreenCaptureModoki",
     purpose: "Required to scroll a window during capture. Region capture works without it.",
@@ -77,6 +80,8 @@ final class Picker: NSView {
     menu.addItem(withTitle: "Accessibility", action: #selector(openAccessibility), keyEquivalent: "")
       .target = self
     menu.items.last?.tag = 102
+    loginItem.target = self
+    menu.addItem(loginItem)
     menu.addItem(withTitle: "Show in Finder", action: #selector(reveal), keyEquivalent: "")
       .target = self
     menu.addItem(.separator())
@@ -172,10 +177,16 @@ final class Picker: NSView {
     panels.removeAll()
   }
   func menuNeedsUpdate(_ menu: NSMenu) {
+    loginService.update(loginItem)
     menu.item(withTag: 101)?.title =
       "Screen Recording (" + (CGPreflightScreenCaptureAccess() ? "Granted" : "Not Granted") + ")…"
     menu.item(withTag: 102)?.title =
       "Accessibility (" + (CGPreflightPostEventAccess() ? "Granted" : "Not Granted") + ")…"
+  }
+  @objc private func toggleLogin() {
+    loginService.toggle(loginItem) { detail in
+      warn("Could Not Change Login Settings", detail: detail)
+    }
   }
   @objc func reveal() {
     NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])

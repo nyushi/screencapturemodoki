@@ -1,4 +1,5 @@
 import Cocoa
+import ServiceManagement
 
 @main struct Tests {
   static func frame(_ offset: Int, _ height: Int = 480) -> CGImage {
@@ -73,6 +74,61 @@ import Cocoa
     print("OK: popup placement")
     if CommandLine.arguments.contains("--window-test") {
       _ = NSApplication.shared
+      // Login item tests use injected operations; never touch the user's system settings.
+      var loginStatus: SMAppService.Status = .notRegistered
+      var statusAfterRegister: SMAppService.Status = .enabled
+      var registerCount = 0, unregisterCount = 0, openSettingsCount = 0
+      var registerError = false, unregisterError = false
+      var errors = [String]()
+      struct MockError: LocalizedError {
+        var errorDescription: String? { "Mock change failed" }
+      }
+      let login = LoginItem(
+        status: { loginStatus },
+        register: {
+          registerCount += 1
+          if registerError { throw MockError() }
+          loginStatus = statusAfterRegister
+        },
+        unregister: {
+          unregisterCount += 1
+          if unregisterError { throw MockError() }
+          loginStatus = .notRegistered
+        },
+        openSettings: { openSettingsCount += 1 })
+      let loginMenu = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+      login.update(loginMenu)
+      precondition(loginMenu.title == "Launch at Login" && loginMenu.state == .off)
+      precondition(registerCount == 0 && unregisterCount == 0 && openSettingsCount == 0)
+      login.toggle(loginMenu) { errors.append($0) }
+      precondition(loginMenu.state == .on && registerCount == 1 && errors.isEmpty)
+      login.toggle(loginMenu) { errors.append($0) }
+      precondition(loginMenu.state == .off && unregisterCount == 1 && errors.isEmpty)
+      statusAfterRegister = .requiresApproval
+      login.toggle(loginMenu) { errors.append($0) }
+      precondition(loginMenu.state == .mixed && loginMenu.title.contains("Approval Required"))
+      precondition(registerCount == 2 && openSettingsCount == 1 && errors.isEmpty)
+      login.toggle(loginMenu) { errors.append($0) }
+      precondition(registerCount == 2 && unregisterCount == 1 && openSettingsCount == 2)
+      // External changes are reflected on the next menu refresh without changing the service.
+      loginStatus = .enabled
+      login.update(loginMenu)
+      precondition(loginMenu.state == .on && loginMenu.title == "Launch at Login")
+      unregisterError = true
+      login.toggle(loginMenu) { errors.append($0) }
+      precondition(loginMenu.state == .on && unregisterCount == 2 && errors.count == 1)
+      precondition(errors.last?.contains("Mock change failed") == true)
+      loginStatus = .notRegistered
+      registerError = true
+      login.toggle(loginMenu) { errors.append($0) }
+      precondition(loginMenu.state == .off && registerCount == 3 && errors.count == 2)
+      loginStatus = .notFound
+      login.update(loginMenu)
+      precondition(loginMenu.state == .off && loginMenu.title.contains("Unavailable"))
+      login.toggle(loginMenu) { errors.append($0) }
+      precondition(registerCount == 3 && unregisterCount == 2 && openSettingsCount == 2)
+      precondition(errors.count == 3)
+      print("OK: login item opt-in, state refresh, approval, unavailable and error paths without system changes")
       let icon = StatusIcon.image()!
       precondition(NSImage(systemSymbolName: StatusIcon.symbol, accessibilityDescription: nil) != nil)
       precondition(icon.isTemplate && icon.size.width > 0 && icon.size.width <= 24)

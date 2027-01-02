@@ -24,6 +24,10 @@ open -a ScreenCaptureModoki
 
 撮影には macOS 標準の screencapture を使用します。一時 PNG は読み込み処理の終了時に削除します。アプリから画像を外部に送信する処理はありません。
 
+## ログイン時の自動起動
+
+メニューバーの「Launch at Login」を選ぶと、次のログインからメニューバーに常駐します。初期状態はオフです。チェックが付いた項目を再選択すると解除できます。「Approval Required」と表示された場合は選択してシステム設定を開き、許可してください。設定は macOS が管理し、自動起動しても画面撮影やスクロール撮影は開始しません。
+
 ## 更新と削除
 
 カメラメニューの「Quit ScreenCaptureModoki」でアプリを閉じてから更新します。
@@ -34,7 +38,7 @@ brew upgrade --cask nyushi/tap/screencapturemodoki
 open -a ScreenCaptureModoki
 ```
 
-削除する場合は終了後に `brew uninstall --cask nyushi/tap/screencapturemodoki` を実行します。
+削除する場合は「Launch at Login」のチェックを解除（許可待ちの場合はシステム設定で解除）してから終了し、 `brew uninstall --cask nyushi/tap/screencapturemodoki` を実行します。
 
 ## 矩形撮影
 
@@ -56,7 +60,7 @@ Xcode または Command Line Tools の Swift を使用します。外部パッ�
 
 ```sh
 ./build.sh
-swiftc -module-cache-path .cache Stitch.swift Editor.swift AccessibilityPermissionWindow.swift StatusIcon.swift Tests.swift -o .cache/tests
+swiftc -module-cache-path .cache Stitch.swift Editor.swift AccessibilityPermissionWindow.swift StatusIcon.swift LoginItem.swift Tests.swift -o .cache/tests
 .cache/tests --window-test # UI は表示せず、ライト・ダークのレイアウトを検証
 ```
 
