@@ -31,7 +31,9 @@ final class Picker: NSView {
   private let defaults = UserDefaults.standard
   private let loginItem = NSMenuItem(
     title: "Launch at Login", action: #selector(toggleLogin), keyEquivalent: "")
-  private lazy var loginService = LoginItem.live()
+  private let repairItem = NSMenuItem(
+    title: "Repair Launch at Login", action: #selector(repairLogin), keyEquivalent: "")
+  private var loginService: LoginItem { LoginItem.live() }
   private lazy var accessibilityPermission = AccessibilityPermissionWindow(
     appName: "ScreenCaptureModoki",
     purpose: "Required to scroll a window during capture. Region capture works without it.",
@@ -68,6 +70,9 @@ final class Picker: NSView {
     menu.items.last?.tag = 102
     loginItem.target = self
     menu.addItem(loginItem)
+    repairItem.target = self
+    repairItem.isHidden = true
+    menu.addItem(repairItem)
     menu.addItem(withTitle: "Show in Finder", action: #selector(reveal), keyEquivalent: "")
       .target = self
     menu.addItem(.separator())
@@ -211,10 +216,16 @@ final class Picker: NSView {
   }
   func menuNeedsUpdate(_ menu: NSMenu) {
     loginService.update(loginItem)
+    repairItem.isHidden = loginItem.state != .on
     menu.item(withTag: 101)?.title =
       "Screen Recording (" + (CGPreflightScreenCaptureAccess() ? "Granted" : "Not Granted") + ")…"
     menu.item(withTag: 102)?.title =
       "Accessibility (" + (CGPreflightPostEventAccess() ? "Granted" : "Not Granted") + ")…"
+  }
+  @objc private func repairLogin() {
+    loginService.toggle(loginItem, repair: true) { detail in
+      warn("Could Not Repair Launch at Login", detail: detail)
+    }
   }
   @objc private func toggleLogin() {
     loginService.toggle(loginItem) { detail in

@@ -11,7 +11,7 @@
 ```sh
 brew tap nyushi/tap
 brew install --cask nyushi/tap/screencapturemodoki
-open -a ScreenCaptureModoki
+open /Applications/ScreenCaptureModoki.app
 ```
 
 手動で導入する場合は [Releases](https://github.com/nyushi/screencapturemodoki/releases/latest) から ZIP をダウンロードし、展開したアプリを「アプリケーション」に移動して起動します。
@@ -28,6 +28,8 @@ open -a ScreenCaptureModoki
 
 メニューバーの「Launch at Login」を選ぶと、次のログインからメニューバーに常駐します。初期状態はオフです。チェックが付いた項目を再選択すると解除できます。「Approval Required」と表示された場合は選択してシステム設定を開き、許可してください。設定は macOS が管理し、自動起動しても画面撮影やスクロール撮影は開始しません。
 
+更新後にチェックが付いているのに起動しない場合は、インストール先のアプリで「Repair Launch at Login」を一度選び、現在のコピーを再登録します。「Open Installed App」と表示されたら、そのコピーを終了し「アプリケーション」内の本体を開いてください。「Retry」は登録の再試行です。再登録後も「Approval Required」が出る場合はシステム設定で許可します。
+
 ## 更新と削除
 
 カメラメニューの「Quit ScreenCaptureModoki」でアプリを閉じてから更新します。
@@ -35,7 +37,7 @@ open -a ScreenCaptureModoki
 ```sh
 brew update
 brew upgrade --cask nyushi/tap/screencapturemodoki
-open -a ScreenCaptureModoki
+open /Applications/ScreenCaptureModoki.app
 ```
 
 削除する場合は「Launch at Login」のチェックを解除（許可待ちの場合はシステム設定で解除）してから終了し、 `brew uninstall --cask nyushi/tap/screencapturemodoki` を実行します。

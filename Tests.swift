@@ -38,7 +38,24 @@ import ServiceManagement
     NSGraphicsContext.restoreGraphicsState()
     return c.makeImage()!
   }
-  @MainActor static func main() async {
+  static func checkCaptureLifetime() async throws {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+    let original = frame(121)
+    try encodePNG(original)!.write(to: file, options: .withoutOverwriting)
+    let result = await Task.detached { readCapture(file, previewAllowance: nil) }.value
+    try FileManager.default.removeItem(at: file)
+    let loaded = try result.get()
+    let expected = Rows(original)!.pixels
+    precondition(Rows(loaded.image)!.pixels == expected)
+    let png = await Task.detached { encodePNG(loaded.image) }.value
+    guard let png, let source = CGImageSourceCreateWithData(png as CFData, nil),
+      let copy = CGImageSourceCreateImageAtIndex(source, 0, nil)
+    else { preconditionFailure("Could not encode screenshot after temporary file removal") }
+    precondition(Rows(copy)!.pixels == expected)
+    print("OK: screenshot and copied PNG survive temporary file removal")
+  }
+  @MainActor static func main() async throws {
+    try await checkCaptureLifetime()
     // Inject permission state; never request real macOS permissions in tests.
     var granted = false, callbackCount = 0
     var ready = false
@@ -162,10 +179,32 @@ import ServiceManagement
       precondition(loginMenu.state == .off && registerCount == 3 && errors.count == 2)
       loginStatus = .notFound
       login.update(loginMenu)
-      precondition(loginMenu.state == .off && loginMenu.title.contains("Unavailable"))
+      precondition(loginMenu.state == .off && loginMenu.title.contains("Retry"))
       login.toggle(loginMenu) { errors.append($0) }
-      precondition(registerCount == 3 && unregisterCount == 2 && openSettingsCount == 2)
+      precondition(registerCount == 4 && unregisterCount == 2 && openSettingsCount == 2)
       precondition(errors.count == 3)
+      registerError = false
+      unregisterError = false
+      statusAfterRegister = .enabled
+      login.toggle(loginMenu) { errors.append($0) }
+      precondition(loginMenu.state == .on && registerCount == 5)
+      login.toggle(loginMenu, repair: true) { errors.append($0) }
+      precondition(loginMenu.state == .on && unregisterCount == 3 && registerCount == 6)
+      loginStatus = .notRegistered
+      login.toggle(loginMenu, repair: true) { errors.append($0) }
+      precondition(registerCount == 6 && unregisterCount == 3)
+      statusAfterRegister = .notRegistered
+      login.toggle(loginMenu) { errors.append($0) }
+      precondition(errors.count == 4 && loginMenu.state == .off)
+      let installed = URL(fileURLWithPath: "/Applications/ScreenCaptureModoki.app", isDirectory: true)
+      precondition(LoginItem.installationIssue(for: installed, installed: installed) == nil)
+      var duplicate = login
+      duplicate.installationIssue = LoginItem.installationIssue(
+        for: URL(fileURLWithPath: "/tmp/ScreenCaptureModoki.app"), installed: installed)
+      duplicate.toggle(loginMenu) { errors.append($0) }
+      precondition(loginMenu.title.contains("Open Installed App") && registerCount == 7 && errors.count == 5)
+      precondition(LoginItem.installationIssue(for: URL(fileURLWithPath: "/tmp/AppTranslocation/a.app"), installed: nil) != nil)
+      print("OK: login repair, duplicate copy, stale menu, retry and silent registration failure")
       print("OK: login item opt-in, state refresh, approval, unavailable and error paths without system changes")
       let icon = StatusIcon.image()!
       precondition(NSImage(systemSymbolName: StatusIcon.symbol, accessibilityDescription: nil) != nil)

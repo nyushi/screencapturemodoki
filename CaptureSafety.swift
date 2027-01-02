@@ -136,7 +136,10 @@ func readCapture(_ file: URL, previewAllowance: Int?) -> Result<CaptureFrame, Ca
     return .failure(.readFailed)
   }
   guard encoded > 0, encoded <= CaptureBudget.maxEncodedBytes else { return .failure(.memoryLimit) }
-  guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+  // ImageIO can reopen a URL when drawing or re-encoding, even with immediate
+  // caching. Keep the bounded PNG bytes alive after capture() deletes the file.
+  guard let data = try? Data(contentsOf: file, options: .uncached), data.count == encoded,
+    let source = CGImageSourceCreateWithData(data as CFData, nil),
     let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
     let width = props[kCGImagePropertyPixelWidth] as? Int,
     let height = props[kCGImagePropertyPixelHeight] as? Int
